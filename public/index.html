@@ -47,6 +47,21 @@
         .category-panel-done { padding: 8px 12px; font-size: 13px; color: #2c6ee8; cursor: pointer; border-top: 1px solid #e8e8e8; }
         .category-panel-done:hover { background: #f5f5f5; }
 
+        /* Selector filters */
+        .selector-filters { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+        .selector-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+        .selector-label { width: 64px; flex-shrink: 0; font-size: 13px; color: #6b6b6b; }
+        .selector-row .category-trigger { min-width: 220px; max-width: 320px; }
+        .category-trigger-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .selector-select, .selector-number { padding: 9px 8px; font-size: 14px; background: #fafafa; color: #1a1a1a; border: none; border-radius: 0; font-family: inherit; }
+        .selector-number { width: 64px; }
+        .selector-suffix { font-size: 14px; color: #1a1a1a; }
+        .selector-count { font-size: 13px; color: #6b6b6b; }
+        [hidden] { display: none !important; }
+        .text-button { background: none; color: #2c6ee8; padding: 0; font-size: 13px; }
+        .text-button:hover { background: none; text-decoration: underline; }
+        .preset-modal-summary { margin: -8px 0 16px 0; font-size: 13px; color: #6b6b6b; }
+
         /* Result area */
         #result { margin-top: 32px; font-size: 18px; min-height: 40px; }
         #result a { font-weight: 600; font-size: 20px; }
@@ -151,8 +166,13 @@
         .presets-list { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
         .preset-chip { background: #f0f0f0; color: #1a1a1a; padding: 6px 12px; font-size: 13px; border: none; border-radius: 6px; cursor: pointer; font-family: inherit; display: inline-flex; align-items: center; }
         .preset-chip:hover { background: #e8e8e8; }
-        .preset-chip .preset-go { margin-left: 6px; color: #2c6ee8; font-weight: 500; }
-        .preset-chip .preset-delete { margin-left: 6px; color: #8e8e8e; font-size: 12px; }
+        .preset-chip { text-align: left; gap: 2px; }
+        .preset-chip .preset-text { display: inline-flex; flex-direction: column; }
+        .preset-chip .preset-name { font-weight: 500; }
+        .preset-chip .preset-count { font-weight: 400; color: #888; margin-left: 2px; }
+        .preset-chip .preset-desc { font-size: 11px; color: #6b6b6b; max-width: 260px; }
+        .preset-chip .preset-go { margin-left: 8px; color: #2c6ee8; font-weight: 500; }
+        .preset-chip .preset-delete { margin-left: 8px; color: #8e8e8e; font-size: 14px; padding: 0 2px; }
         .preset-chip .preset-delete:hover { color: #c00; }
         .save-preset-row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
         .save-preset-row button { font-size: 13px; padding: 6px 12px; }
@@ -176,6 +196,9 @@
             .category-panel { min-width: 0; width: 100%; max-width: calc(100vw - 32px); left: 0; right: 0; box-sizing: border-box; }
             .category-option { min-height: 44px; display: flex; align-items: center; }
             .category-row button { width: 100%; padding: 12px 20px; min-height: 44px; }
+            .selector-row .category-dropdown { width: auto; flex: 1; }
+            .selector-row .category-trigger { max-width: none; }
+            .category-row .text-button { width: auto; min-height: 0; padding: 0; }
 
             #result { font-size: 16px; margin-top: 24px; }
             #result a { font-size: 18px; }
@@ -241,62 +264,69 @@
                 </div>
                 <div id="articleSelectorSection">
                     <h2>Article selector</h2>
-                <div class="category-row">
-                    <div class="category-dropdown">
-                        <button type="button" class="category-trigger" id="categoryTrigger" aria-haspopup="listbox" aria-expanded="false">
-                            <span class="category-trigger-label">Technology</span>
-                            <span class="category-trigger-arrow">&#9662;</span>
-                        </button>
-                        <input type="hidden" id="categorySelect" value='["vital_technology"]'>
-                        <div class="category-panel" id="categoryPanel" role="listbox" hidden>
-                            <div class="category-group-label">Vital Articles (Level 4)</div>
-                            <label class="category-option" data-value="vital_people" role="option"><input type="checkbox"> People</label>
-                            <label class="category-option" data-value="vital_history" role="option"><input type="checkbox"> History</label>
-                            <label class="category-option" data-value="vital_geography" role="option"><input type="checkbox"> Geography</label>
-                            <label class="category-option" data-value="vital_arts" role="option"><input type="checkbox"> Arts</label>
-                            <label class="category-option" data-value="vital_philosophy_religion" role="option"><input type="checkbox"> Philosophy and religion</label>
-                            <label class="category-option" data-value="vital_everyday_life" role="option"><input type="checkbox"> Everyday life</label>
-                            <label class="category-option" data-value="vital_society_social_sciences" role="option"><input type="checkbox"> Society and social sciences</label>
-                            <label class="category-option" data-value="vital_biology_health_sciences" role="option"><input type="checkbox"> Biology and health sciences</label>
-                            <label class="category-option" data-value="vital_physical_sciences" role="option"><input type="checkbox"> Physical sciences</label>
-                            <label class="category-option selected" data-value="vital_technology" role="option"><input type="checkbox" checked> Technology</label>
-                            <label class="category-option" data-value="vital_mathematics" role="option"><input type="checkbox"> Mathematics</label>
-                            <div class="category-group-label">Good Articles</div>
-                            <label class="category-option" data-value="agriculture_food_drink" role="option"><input type="checkbox"> Agriculture, food and drink</label>
-                            <label class="category-option" data-value="art_architecture" role="option"><input type="checkbox"> Art and architecture</label>
-                            <label class="category-option" data-value="engineering_technology" role="option"><input type="checkbox"> Engineering and technology</label>
-                            <label class="category-option" data-value="geography_places" role="option"><input type="checkbox"> Geography and places</label>
-                            <label class="category-option" data-value="history" role="option"><input type="checkbox"> History</label>
-                            <label class="category-option" data-value="language_literature" role="option"><input type="checkbox"> Language and literature</label>
-                            <label class="category-option" data-value="mathematics" role="option"><input type="checkbox"> Mathematics</label>
-                            <label class="category-option" data-value="media_drama" role="option"><input type="checkbox"> Media and drama</label>
-                            <label class="category-option" data-value="music" role="option"><input type="checkbox"> Music</label>
-                            <label class="category-option" data-value="natural_sciences" role="option"><input type="checkbox"> Natural sciences</label>
-                            <label class="category-option" data-value="philosophy_religion" role="option"><input type="checkbox"> Philosophy and religion</label>
-                            <label class="category-option" data-value="social_sciences_society" role="option"><input type="checkbox"> Social sciences and society</label>
-                            <label class="category-option" data-value="sports_recreation" role="option"><input type="checkbox"> Sports and recreation</label>
-                            <label class="category-option" data-value="video_games" role="option"><input type="checkbox"> Video games</label>
-                            <label class="category-option" data-value="warfare" role="option"><input type="checkbox"> Warfare</label>
-                            <label class="category-option" data-value="all_good" role="option"><input type="checkbox"> All good articles</label>
-                            <div class="category-group-label">Sources</div>
-                            <label class="category-option" data-value="my_links" role="option"><input type="checkbox"> Links</label>
-                            <div class="category-group-label" id="linkListsGroupLabel" style="display: none;">Link lists</div>
-                            <div id="categoryPanelLinkLists"></div>
-                            <div class="category-panel-done" id="categoryPanelDone">Done</div>
+                <div class="selector-filters">
+                    <div class="selector-row">
+                        <span class="selector-label">From</span>
+                        <div class="category-dropdown" id="includeDropdown">
+                            <button type="button" class="category-trigger" aria-haspopup="listbox" aria-expanded="false">
+                                <span class="category-trigger-label">All links</span>
+                                <span class="category-trigger-arrow">&#9662;</span>
+                            </button>
+                            <div class="category-panel" role="listbox" aria-multiselectable="true" hidden>
+                                <div class="category-options"></div>
+                                <div class="category-panel-done">Done</div>
+                            </div>
+                        </div>
+                        <select id="includeMatchSelect" class="selector-select" title="With several lists: links in any of them, or only links in all of them" hidden>
+                            <option value="any">in any</option>
+                            <option value="all">in all</option>
+                        </select>
+                    </div>
+                    <div class="selector-row">
+                        <span class="selector-label">Exclude</span>
+                        <div class="category-dropdown" id="excludeDropdown">
+                            <button type="button" class="category-trigger" aria-haspopup="listbox" aria-expanded="false">
+                                <span class="category-trigger-label">Nothing</span>
+                                <span class="category-trigger-arrow">&#9662;</span>
+                            </button>
+                            <div class="category-panel" role="listbox" aria-multiselectable="true" hidden>
+                                <div class="category-options"></div>
+                                <div class="category-panel-done">Done</div>
+                            </div>
                         </div>
                     </div>
-                    <button onclick="fetchArticle()">Go</button>
+                    <div class="selector-row">
+                        <span class="selector-label">Added</span>
+                        <select id="ageModeSelect" class="selector-select">
+                            <option value="any">any time</option>
+                            <option value="older">more than</option>
+                            <option value="newer">within the last</option>
+                        </select>
+                        <input type="number" id="ageAmountInput" class="selector-number" min="1" step="1" value="1" hidden>
+                        <select id="ageUnitSelect" class="selector-select" hidden>
+                            <option value="days">days</option>
+                            <option value="weeks">weeks</option>
+                            <option value="months">months</option>
+                        </select>
+                        <span id="ageSuffix" class="selector-suffix" hidden>ago</span>
+                    </div>
+                </div>
+                <div class="category-row selector-actions">
+                    <button type="button" id="goBtn">Go</button>
+                    <span id="matchCount" class="selector-count"></span>
+                    <button type="button" id="resetFiltersBtn" class="text-button">Reset filters</button>
                 </div>
                 <div class="presets-section">
                     <div class="presets-label">Presets</div>
                     <div class="presets-list" id="presetsList"></div>
                     <div class="save-preset-row">
-                        <button type="button" id="savePresetBtn">Save as preset</button>
+                        <button type="button" id="savePresetBtn">Save filters as preset</button>
                     </div>
                 </div>
                 <div id="presetModal" class="preset-modal">
                     <div class="preset-modal-content">
                         <h3>Save preset</h3>
+                        <p id="presetModalSummary" class="preset-modal-summary"></p>
                         <input type="text" id="presetNameInput" placeholder="Preset name" />
                         <div class="preset-modal-actions">
                             <button type="button" id="presetModalCancel">Cancel</button>

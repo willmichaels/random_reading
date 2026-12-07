@@ -1,10 +1,22 @@
-# Random Technical Wiki
+# stochastic reader
 
-A web app that fetches random Vital Wikipedia articles by category and lets you download them as plain text or PDF. Log in to sync your article log across devices.
+A web app for saving links to read later and picking one at random. Log in to sync across devices.
 
 ## Features
 
-- **Random article discovery** — Browse Wikipedia's Vital articles by category and get a random article from your selection.
-- **Download options** — Save articles as plain text or PDF for offline reading.
-- **Log** — Track which articles you've read. When logged in, your log syncs across devices.
-- **My Links** — Save and organize Wikipedia links with notes for later reading.
+- **Links** — Save links with notes and organize them into lists (a link can be in several lists).
+- **Article selector** — Pick a random link, filtered by:
+  - **From**: all links, or specific lists (links in *any* of them, or in *all* of them)
+  - **Exclude**: skip anything in certain lists
+  - **Added**: only links added more than / within the last N days, weeks, or months
+- **Presets** — Save a filter combination as a one-click button (e.g. "Physics or Math, not Fiction, added over a month ago").
+- **Currently reading**, **Link posts**, and **Log** — Track what you're reading and what you've read.
+
+## Local development
+
+```sh
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python dev_server.py
+```
+
+Then open http://localhost:8000. Locally, accounts and data are stored as JSON in `data/`; when logged out, data lives in the browser's localStorage.

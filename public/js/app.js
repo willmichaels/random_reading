@@ -1,80 +1,13 @@
 /**
- * Random Technical Wiki - Static client-side implementation
- * Fetches Vital Articles and Good Articles via MediaWiki API, parses content.
+ * stochastic reader - client-side app.
+ * Saves links (organized into lists), and picks a random link matching filters/presets.
  */
 
-const VITAL_SOURCES = {
-  vital_people: "Wikipedia:Vital_articles/Level/4/People",
-  vital_history: "Wikipedia:Vital_articles/Level/4/History",
-  vital_geography: "Wikipedia:Vital_articles/Level/4/Geography",
-  vital_arts: "Wikipedia:Vital_articles/Level/4/Arts",
-  vital_philosophy_religion: "Wikipedia:Vital_articles/Level/4/Philosophy_and_religion",
-  vital_everyday_life: "Wikipedia:Vital_articles/Level/4/Everyday_life",
-  vital_society_social_sciences: "Wikipedia:Vital_articles/Level/4/Society_and_social_sciences",
-  vital_biology_health_sciences: "Wikipedia:Vital_articles/Level/4/Biology_and_health_sciences",
-  vital_physical_sciences: "Wikipedia:Vital_articles/Level/4/Physical_sciences",
-  vital_technology: "Wikipedia:Vital_articles/Level/4/Technology",
-  vital_mathematics: "Wikipedia:Vital_articles/Level/4/Mathematics"
-};
-
-const GOOD_SOURCES = {
-  "agriculture_food_drink": "Wikipedia:Good_articles/Agriculture,_food_and_drink",
-  "art_architecture": "Wikipedia:Good_articles/Art_and_architecture",
-  "engineering_technology": "Wikipedia:Good_articles/Engineering_and_technology",
-  "geography_places": "Wikipedia:Good_articles/Geography_and_places",
-  "history": "Wikipedia:Good_articles/History",
-  "language_literature": "Wikipedia:Good_articles/Language_and_literature",
-  "mathematics": "Wikipedia:Good_articles/Mathematics",
-  "media_drama": "Wikipedia:Good_articles/Media_and_drama",
-  "music": "Wikipedia:Good_articles/Music",
-  "natural_sciences": "Wikipedia:Good_articles/Natural_sciences",
-  "philosophy_religion": "Wikipedia:Good_articles/Philosophy_and_religion",
-  "social_sciences_society": "Wikipedia:Good_articles/Social_sciences_and_society",
-  "sports_recreation": "Wikipedia:Good_articles/Sports_and_recreation",
-  "video_games": "Wikipedia:Good_articles/Video_games",
-  "warfare": "Wikipedia:Good_articles/Warfare",
-  "all_good": "Wikipedia:Good_articles/all"
-};
-
+// Label stored on log / reading / link-post entries for articles picked from Links.
+// (Older entries may carry Wikipedia category labels; those are displayed as-is.)
 const CATEGORY_LABELS = {
-  vital_people: "People",
-  vital_history: "History",
-  vital_geography: "Geography",
-  vital_arts: "Arts",
-  vital_philosophy_religion: "Philosophy and religion",
-  vital_everyday_life: "Everyday life",
-  vital_society_social_sciences: "Society and social sciences",
-  vital_biology_health_sciences: "Biology and health sciences",
-  vital_physical_sciences: "Physical sciences",
-  vital_technology: "Technology",
-  vital_mathematics: "Mathematics",
-  agriculture_food_drink: "Agriculture, food and drink",
-  art_architecture: "Art and architecture",
-  engineering_technology: "Engineering and technology",
-  geography_places: "Geography and places",
-  history: "History",
-  language_literature: "Language and literature",
-  mathematics: "Mathematics",
-  media_drama: "Media and drama",
-  music: "Music",
-  natural_sciences: "Natural sciences",
-  philosophy_religion: "Philosophy and religion",
-  social_sciences_society: "Social sciences and society",
-  sports_recreation: "Sports and recreation",
-  video_games: "Video games",
-  warfare: "Warfare",
-  all_good: "All good articles",
   my_links: "Links"
 };
-
-const API_BASE = "https://en.wikipedia.org/w/api.php";
-const HEADERS = {
-  "User-Agent": "RandomTechnicalWiki/1.0 (https://github.com; contact via GitHub)",
-  "Api-User-Agent": "RandomTechnicalWiki/1.0 (https://github.com)"
-};
-
-// Cache: { category: ["/wiki/Title1", "/wiki/Title2", ...] }
-const ARTICLES_CACHE = {};
 
 const READ_LOG_KEY = "random_wiki_read_log";
 const USER_LINKS_KEY = "random_wiki_user_links";
@@ -82,6 +15,7 @@ const LINK_LISTS_KEY = "random_wiki_link_lists";
 const PRESETS_KEY = "random_wiki_presets";
 const CURRENTLY_READING_KEY = "random_wiki_currently_reading";
 const LINK_POSTS_KEY = "random_wiki_link_posts";
+const SELECTOR_STATE_KEY = "random_wiki_selector_state";
 
 // Which link list sections are expanded (persists across re-renders)
 let openLinkListIds = new Set();
@@ -149,8 +83,7 @@ function logArticle(url, title, category) {
   renderUserLinks();
   renderCurrentlyReading();
   renderLinkPosts();
-  renderCategoryPanelLinkLists();
-  renderPresets();
+  refreshSelector();
 }
 
 function updateLogEntryNote(index, notes) {
@@ -340,8 +273,7 @@ function addToLinkPosts(url, title, category) {
   renderLinkPosts();
   renderUserLinks();
   renderCurrentlyReading();
-  renderCategoryPanelLinkLists();
-  renderPresets();
+  refreshSelector();
 }
 
 function renderLinkPosts() {
@@ -451,15 +383,6 @@ function normalizeUrl(input) {
     if (u) return u;
   }
   return null;
-}
-
-function isWikipediaUrl(url) {
-  try {
-    const u = new URL(url);
-    return u.hostname.includes("wikipedia.org") && u.pathname.startsWith("/wiki/");
-  } catch {
-    return false;
-  }
 }
 
 function deriveTitleFromUrl(url) {
@@ -603,8 +526,7 @@ function removeLinkCompletely(url) {
   renderCurrentlyReading();
   renderLinkPosts();
   renderReadLog();
-  renderCategoryPanelLinkLists();
-  renderPresets();
+  refreshSelector();
 }
 
 /**
@@ -746,18 +668,150 @@ function linkListCountHtml(n) {
   return `<span class="link-list-count" aria-label="${escapeHtml(label)}">${count}</span>`;
 }
 
-// --- Presets ---
+// --- Selector filters & presets ---
+//
+// A filter (also the shape of a saved preset, plus `name`):
+//   include: [listId]          lists to draw from; empty = all links
+//   match:   "any" | "all"     with 2+ include lists: in any of them, or in all of them
+//   exclude: [listId]          skip links in any of these lists
+//   age:     { mode: "any" | "older" | "newer", amount: number, unit: "days" | "weeks" | "months" }
+//            older = added more than N units ago; newer = added within the last N units
+
+const AGE_UNITS = ["days", "weeks", "months"];
+
+function defaultFilter() {
+  return { include: [], match: "any", exclude: [], age: { mode: "any", amount: 1, unit: "months" } };
+}
+
+function normalizeFilter(f) {
+  const d = defaultFilter();
+  if (!f || typeof f !== "object") return d;
+  const ids = (v) => (Array.isArray(v) ? [...new Set(v.filter((x) => typeof x === "string" && x))] : []);
+  const age = f.age && typeof f.age === "object" ? f.age : {};
+  const amount = Math.floor(Number(age.amount));
+  return {
+    include: ids(f.include),
+    match: f.match === "all" ? "all" : "any",
+    exclude: ids(f.exclude),
+    age: {
+      mode: ["older", "newer"].includes(age.mode) ? age.mode : "any",
+      amount: amount > 0 ? amount : 1,
+      unit: AGE_UNITS.includes(age.unit) ? age.unit : "months"
+    }
+  };
+}
+
+/**
+ * Convert a stored preset to the current shape. Presets saved before Wikipedia was removed
+ * used { wikipediaCategories, includeMyLinks, linkListIds }; those with link sources are
+ * migrated, Wikipedia-only ones are dropped (returns null).
+ */
+function normalizePreset(p) {
+  if (!p || typeof p !== "object") return null;
+  const name = String(p.name || "").trim() || "Preset";
+  if ("include" in p || "exclude" in p || "age" in p) {
+    return { name, ...normalizeFilter(p) };
+  }
+  if (p.includeMyLinks) return { name, ...defaultFilter() };
+  const listIds = Array.isArray(p.linkListIds) ? p.linkListIds : [];
+  if (listIds.length) return { name, ...normalizeFilter({ include: listIds }) };
+  return null;
+}
+
+let currentFilter = loadSelectorState();
+
+function loadSelectorState() {
+  try {
+    return normalizeFilter(JSON.parse(localStorage.getItem(SELECTOR_STATE_KEY) || "null"));
+  } catch {
+    return defaultFilter();
+  }
+}
+
+function setCurrentFilter(f) {
+  currentFilter = normalizeFilter(f);
+  try {
+    localStorage.setItem(SELECTOR_STATE_KEY, JSON.stringify(currentFilter));
+  } catch {
+    // ignore
+  }
+  refreshSelector();
+}
+
+function getAgeCutoff(age, now = new Date()) {
+  const d = new Date(now);
+  if (age.unit === "days") d.setDate(d.getDate() - age.amount);
+  else if (age.unit === "weeks") d.setDate(d.getDate() - 7 * age.amount);
+  else d.setMonth(d.getMonth() - age.amount);
+  return d.getTime();
+}
+
+/** Links (from the Links section) that satisfy the filter. */
+function getMatchingLinks(filter) {
+  const f = normalizeFilter(filter);
+  const listUrls = new Map(getLinkLists().map((l) => [l.id, new Set(l.urls)]));
+  // Ignore lists that have since been deleted; if every included list is gone, nothing matches.
+  const include = f.include.filter((id) => listUrls.has(id));
+  const exclude = f.exclude.filter((id) => listUrls.has(id));
+  if (f.include.length && !include.length) return [];
+  const cutoff = f.age.mode === "any" ? null : getAgeCutoff(f.age);
+
+  return getUserLinks().filter((link) => {
+    const inList = (id) => listUrls.get(id).has(link.url);
+    if (include.length) {
+      const ok = f.match === "all" ? include.every(inList) : include.some(inList);
+      if (!ok) return false;
+    }
+    if (exclude.some(inList)) return false;
+    if (cutoff !== null) {
+      const t = Date.parse(link.date);
+      // Links without a date predate date tracking, so count them as old.
+      if (Number.isNaN(t)) return f.age.mode === "older";
+      if (f.age.mode === "older" ? t > cutoff : t < cutoff) return false;
+    }
+    return true;
+  });
+}
+
+function getListName(id) {
+  return getLinkLists().find((l) => l.id === id)?.name || null;
+}
+
+function describeAge(age) {
+  if (age.mode === "any") return "";
+  const unit = age.amount === 1 ? age.unit.slice(0, -1) : age.unit;
+  return age.mode === "older"
+    ? `added over ${age.amount} ${unit} ago`
+    : `added in last ${age.amount} ${unit}`;
+}
+
+/** Short human-readable summary, e.g. "Physics or Math · not Fiction · added over 1 month ago". */
+function describeFilter(filter) {
+  const f = normalizeFilter(filter);
+  const parts = [];
+  const incNames = f.include.map(getListName).filter(Boolean);
+  if (!f.include.length) parts.push("All links");
+  else if (!incNames.length) parts.push("(deleted lists)");
+  else parts.push(incNames.join(f.match === "all" ? " and " : " or "));
+  const excNames = f.exclude.map(getListName).filter(Boolean);
+  if (excNames.length) parts.push("not " + excNames.join(", "));
+  const age = describeAge(f.age);
+  if (age) parts.push(age);
+  return parts.join(" · ");
+}
 
 function getPresets() {
+  let raw;
   if (loggedInUser !== null && presetsCache !== null) {
-    return presetsCache;
+    raw = presetsCache;
+  } else {
+    try {
+      raw = JSON.parse(localStorage.getItem(PRESETS_KEY) || "[]");
+    } catch {
+      raw = [];
+    }
   }
-  try {
-    const raw = localStorage.getItem(PRESETS_KEY);
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
-  }
+  return (Array.isArray(raw) ? raw : []).map(normalizePreset).filter(Boolean);
 }
 
 function savePresets(presets) {
@@ -777,48 +831,44 @@ function savePresets(presets) {
   }
 }
 
-function applyPreset(preset, andFetch = false) {
-  const hiddenInput = document.getElementById("categorySelect");
-  if (!hiddenInput) return;
-  const categories = preset.wikipediaCategories || [];
-  let sources = preset.includeMyLinks ? [...categories, "my_links"] : categories;
-  const linkListIds = preset.linkListIds || [];
-  for (const id of linkListIds) {
-    sources.push("linklist:" + id);
-  }
-  hiddenInput.value = JSON.stringify(sources.length ? sources : ["vital_technology"]);
-  renderCategoryPanelLinkLists();
-  syncCategoryPanelFromValue();
-  updateCategoryLabel();
-  if (andFetch) fetchArticle();
-}
-
 function renderPresets() {
   const container = document.getElementById("presetsList");
   if (!container) return;
   const presets = getPresets();
   if (!presets.length) {
-    container.innerHTML = '<span class="read-log-empty">No presets yet. Save your current selection as a preset.</span>';
+    container.innerHTML =
+      '<span class="read-log-empty">No presets yet. Set up the filters above and save them as a preset for one-click picks.</span>';
     return;
   }
   container.innerHTML = presets
-    .map(
-      (p, i) =>
-        `<span class="preset-chip" data-index="${i}">${escapeHtml(p.name)}<span class="preset-go">Go</span><span class="preset-delete" data-index="${i}">×</span></span>`
-    )
+    .map((p, i) => {
+      const desc = describeFilter(p);
+      const count = getMatchingLinks(p).length;
+      return `<span class="preset-chip" data-index="${i}" title="${escapeHtml(desc)}">
+        <span class="preset-text">
+          <span class="preset-name">${escapeHtml(p.name)} <span class="preset-count">${count}</span></span>
+          <span class="preset-desc">${escapeHtml(desc)}</span>
+        </span>
+        <span class="preset-go">Go</span>
+        <span class="preset-delete" data-index="${i}" title="Delete preset">×</span>
+      </span>`;
+    })
     .join("");
   container.querySelectorAll(".preset-chip").forEach((el) => {
     el.addEventListener("click", (e) => {
       if (e.target.classList.contains("preset-delete")) {
         e.stopPropagation();
         const idx = Number(e.target.dataset.index);
-        const presets = getPresets().filter((_, i) => i !== idx);
-        savePresets(presets);
+        const preset = getPresets()[idx];
+        if (!preset || !confirm(`Delete preset "${preset.name}"?`)) return;
+        savePresets(getPresets().filter((_, i) => i !== idx));
         renderPresets();
         return;
       }
       const preset = getPresets()[Number(el.dataset.index)];
-      if (preset) applyPreset(preset, true);
+      if (!preset) return;
+      setCurrentFilter(preset);
+      fetchArticle();
     });
   });
 }
@@ -826,8 +876,10 @@ function renderPresets() {
 function openPresetModal() {
   const modal = document.getElementById("presetModal");
   const nameInput = document.getElementById("presetNameInput");
+  const summary = document.getElementById("presetModalSummary");
   if (!modal || !nameInput) return;
   nameInput.value = "";
+  if (summary) summary.textContent = describeFilter(currentFilter);
   modal.classList.add("visible");
   nameInput.focus();
 }
@@ -844,21 +896,8 @@ function savePresetFromModal() {
     alert("Please enter a preset name.");
     return;
   }
-  const selected = getSelectedCategories();
-  const wikipediaCategories = selected.filter((c) => c !== "my_links" && !c.startsWith("linklist:"));
-  const includeMyLinks = selected.includes("my_links");
-  const linkListIds = selected.filter((c) => c.startsWith("linklist:")).map((c) => c.slice(9));
-  if (!wikipediaCategories.length && !includeMyLinks && !linkListIds.length) {
-    alert("Please select at least one source (Wikipedia category, Links, or a link list) from the dropdown.");
-    return;
-  }
   const presets = getPresets();
-  presets.push({
-    name,
-    wikipediaCategories,
-    includeMyLinks,
-    linkListIds: linkListIds.length ? linkListIds : undefined
-  });
+  presets.push({ name, ...normalizeFilter(currentFilter) });
   savePresets(presets);
   renderPresets();
   closePresetModal();
@@ -933,6 +972,7 @@ function renderUserLinks() {
   if (!links.length && linkLists.length === 0) {
     container.innerHTML = '<p class="my-links-empty">No links yet. Add a URL above.</p>';
     renderAddLinkLists();
+    refreshSelector();
     return;
   }
 
@@ -1023,8 +1063,7 @@ function renderUserLinks() {
       if (name != null && name.trim()) {
         updateLinkList(listId, name.trim());
         renderUserLinks();
-        renderCategoryPanelLinkLists();
-        renderPresets();
+        refreshSelector();
       }
     });
   });
@@ -1034,8 +1073,7 @@ function renderUserLinks() {
       if (confirm("Delete this list? Links will remain in your collection.")) {
         deleteLinkList(el.dataset.listId);
         renderUserLinks();
-        renderCategoryPanelLinkLists();
-        renderPresets();
+        refreshSelector();
       }
     });
   });
@@ -1095,7 +1133,7 @@ function renderUserLinks() {
       cb.addEventListener("change", () => {
         toggleUrlInList(cb.dataset.listId, url);
         renderUserLinks();
-        renderCategoryPanelLinkLists();
+        refreshSelector();
       });
     });
   });
@@ -1131,7 +1169,7 @@ function renderUserLinks() {
       if (listId && url) {
         removeUrlFromList(listId, url);
         renderUserLinks();
-        renderCategoryPanelLinkLists();
+        refreshSelector();
       }
     });
   });
@@ -1140,6 +1178,7 @@ function renderUserLinks() {
   });
 
   renderAddLinkLists();
+  refreshSelector();
 }
 
 function groupLogByMonth(log) {
@@ -1318,213 +1357,66 @@ function formatLogDate(iso) {
   }
 }
 
-function getPageTitleForCategory(category) {
-  return VITAL_SOURCES[category] || GOOD_SOURCES[category] || null;
-}
-
-/**
- * Fetch all article links from a Wikipedia list page via MediaWiki API.
- */
-async function fetchArticleLinks(category) {
-  const pageTitle = getPageTitleForCategory(category);
-  if (!pageTitle) return [];
-
-  const allLinks = [];
-  let plcontinue = null;
-
-  try {
-    do {
-      let url = `${API_BASE}?action=query&prop=links&titles=${encodeURIComponent(pageTitle)}&plnamespace=0&pllimit=500&format=json&origin=*`;
-      if (plcontinue) url += `&plcontinue=${encodeURIComponent(plcontinue)}`;
-
-      const response = await fetch(url, { headers: HEADERS, mode: "cors" });
-      if (!response.ok) {
-        console.error("Wikipedia API error:", response.status, response.statusText);
-        return [];
-      }
-      const data = await response.json();
-      if (data.error) {
-        console.error("Wikipedia API error:", data.error);
-        return [];
-      }
-
-      const pages = data.query?.pages || {};
-      const page = Object.values(pages)[0];
-      if (page?.missing !== undefined) {
-        console.error("Wikipedia page not found:", pageTitle);
-        return [];
-      }
-      const links = page?.links || [];
-      for (const link of links) {
-        if (link.ns === 0 && !link.title.includes(":")) {
-          allLinks.push("/wiki/" + link.title.replace(/ /g, "_"));
-        }
-      }
-
-      plcontinue = data.continue?.plcontinue || null;
-    } while (plcontinue);
-  } catch (err) {
-    console.error("Fetch error:", err);
-    return [];
-  }
-
-  return allLinks;
-}
-
-/**
- * Get a random article URL for the given category or categories.
- * categoryOrCategories: string (single) or string[] (multiple)
- */
-async function getRandomArticle(categoryOrCategories) {
-  const categories = Array.isArray(categoryOrCategories)
-    ? categoryOrCategories.filter((c) => getPageTitleForCategory(c))
-    : getPageTitleForCategory(categoryOrCategories)
-      ? [categoryOrCategories]
-      : [];
-  if (!categories.length) return null;
-
-  const category = categories[Math.floor(Math.random() * categories.length)];
-
-  if (ARTICLES_CACHE[category]?.length) {
-    const href = ARTICLES_CACHE[category][Math.floor(Math.random() * ARTICLES_CACHE[category].length)];
-    return "https://en.wikipedia.org" + href;
-  }
-
-  const links = await fetchArticleLinks(category);
-  if (!links.length) return null;
-
-  ARTICLES_CACHE[category] = links;
-  const href = links[Math.floor(Math.random() * links.length)];
-  return "https://en.wikipedia.org" + href;
-}
-
 function getCategoryKeyFromLabel(label) {
   return Object.keys(CATEGORY_LABELS).find((k) => CATEGORY_LABELS[k] === label) || "my_links";
 }
 
-function getSelectedCategories() {
-  const raw = document.getElementById("categorySelect")?.value || "[]";
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : parsed ? [parsed] : [];
-  } catch {
-    return raw ? [raw] : [];
-  }
-}
+let lastPickedUrl = null;
 
 /**
- * Main: fetch random article and display.
+ * Main: pick a random link matching the current filters and display it.
  */
-async function fetchArticle() {
-  const selected = getSelectedCategories();
-  const wikiCategories = selected.filter((c) => c !== "my_links" && !c.startsWith("linklist:"));
-  const includeMyLinks = selected.includes("my_links");
-  const selectedListIds = selected.filter((c) => c.startsWith("linklist:")).map((c) => c.slice(9));
+function fetchArticle() {
   const resultDiv = document.getElementById("result");
+  if (!resultDiv) return;
 
-  resultDiv.innerHTML = "Loading...";
-
-  let url = null;
-  let title = "";
-  let categoryLabel = "";
-  let logCategory = "my_links";
-  let isFromLinks = false;
-
-  try {
-    const userLinks = getUserLinks();
-    const linkLists = getLinkLists();
-    const urlToLink = new Map(userLinks.map((l) => [l.url, l]));
-
-    let linkPool = [];
-    if (includeMyLinks) linkPool.push(...userLinks);
-    for (const listId of selectedListIds) {
-      const list = linkLists.find((l) => l.id === listId);
-      if (!list) continue;
-      for (const u of list.urls) {
-        const link = urlToLink.get(u);
-        if (link && !linkPool.some((l) => l.url === u)) linkPool.push(link);
-      }
-    }
-
-    const hasWiki = wikiCategories.length > 0;
-    const hasLinks = linkPool.length > 0;
-
-    if (!hasWiki && !hasLinks) {
-      resultDiv.innerHTML = "Select at least one source (Wikipedia category, Links, or a link list) from the dropdown. Ensure your link list(s) have links.";
-      return;
-    }
-    if ((includeMyLinks || selectedListIds.length) && !linkPool.length) {
-      resultDiv.innerHTML = "Add some links to your Links section (and to the selected list(s) if using link lists).";
-      return;
-    }
-
-    const useWiki = hasWiki && (!hasLinks || Math.random() < 0.5);
-
-    if (useWiki) {
-      const cats = wikiCategories.length ? wikiCategories : ["vital_technology"];
-      url = await getRandomArticle(cats);
-      if (url) {
-        title = url.split("/wiki/")[1].replace(/_/g, " ");
-        const cat = cats[0];
-        categoryLabel = CATEGORY_LABELS[cat] || cat;
-        logCategory = cat;
-      }
-    } else {
-      const pick = linkPool[Math.floor(Math.random() * linkPool.length)];
-      url = pick.url;
-      title = pick.title || deriveTitleFromUrl(url);
-      categoryLabel = "Links";
-      logCategory = "my_links";
-      isFromLinks = true;
-    }
-  } catch (err) {
-    console.error("fetchArticle error:", err);
-    resultDiv.innerHTML = `Failed to fetch article. Check the browser console (F12) for details. If testing locally, try <code>vercel dev</code> or <code>npx serve public</code> instead of opening the file directly.`;
+  if (!getUserLinks().length) {
+    resultDiv.innerHTML = "Add some links to your Links section first.";
     return;
   }
-
-  if (!url) {
-    resultDiv.innerHTML = `Failed to fetch article. Check the browser console (F12) for details.`;
+  let pool = getMatchingLinks(currentFilter);
+  if (!pool.length) {
+    resultDiv.innerHTML = `No links match: ${escapeHtml(describeFilter(currentFilter))}.`;
     return;
   }
+  // Avoid showing the same link twice in a row when there's a choice.
+  if (pool.length > 1) pool = pool.filter((l) => l.url !== lastPickedUrl);
+  const pick = pool[Math.floor(Math.random() * pool.length)];
+  lastPickedUrl = pick.url;
 
-  const removeHtml = isFromLinks
-    ? ` &middot; <span class="remove-link" data-url="${escapeHtml(url)}">Remove</span>`
-    : "";
-  let html = `
+  const url = pick.url;
+  const title = pick.title || deriveTitleFromUrl(url);
+  const listNames = getLinkLists()
+    .filter((l) => l.urls.includes(url))
+    .map((l) => l.name);
+  const metaParts = [listNames.length ? `Lists: ${listNames.join(", ")}` : "Unlisted"];
+  if (pick.date) metaParts.push(`Added ${formatLogDate(pick.date)}`);
+  const attrs = `data-url="${escapeHtml(url)}" data-title="${escapeHtml(title)}" data-category="my_links"`;
+
+  resultDiv.innerHTML = `
     <div>Read: <a href="${escapeHtml(url)}" target="_blank">${escapeHtml(title)}</a></div>
-    <div class="meta">Category: ${escapeHtml(categoryLabel)}</div>
-    <div class="meta" style="margin-top: 12px;"><span class="download-link log-article-link" data-url="${escapeHtml(url)}" data-title="${escapeHtml(title)}" data-category="${escapeHtml(logCategory)}" data-from-links="${isFromLinks}">Log</span> &middot; <span class="add-to-currently-reading-link" data-url="${escapeHtml(url)}" data-title="${escapeHtml(title)}" data-category="${escapeHtml(logCategory)}" data-from-links="${isFromLinks}">Reading</span> &middot; <span class="add-to-link-posts-link" data-url="${escapeHtml(url)}" data-title="${escapeHtml(title)}" data-category="${escapeHtml(logCategory)}" data-from-links="${isFromLinks}">Link posts</span>${removeHtml}</div>
+    <div class="meta">${escapeHtml(metaParts.join(" · "))}</div>
+    ${pick.notes ? `<div class="meta">Note: ${escapeHtml(pick.notes)}</div>` : ""}
+    <div class="meta" style="margin-top: 12px;"><span class="download-link log-article-link" ${attrs}>Log</span> &middot; <span class="add-to-currently-reading-link" ${attrs}>Reading</span> &middot; <span class="add-to-link-posts-link" ${attrs}>Link posts</span> &middot; <span class="remove-link" ${attrs}>Remove</span></div>
   `;
 
-  resultDiv.innerHTML = html;
-
-  resultDiv.querySelectorAll(".log-article-link").forEach((el) => {
-    el.addEventListener("click", () => {
-      logArticle(el.dataset.url, el.dataset.title, el.dataset.category);
-    });
+  resultDiv.querySelector(".log-article-link")?.addEventListener("click", (e) => {
+    const d = e.currentTarget.dataset;
+    logArticle(d.url, d.title, d.category);
   });
-  resultDiv.querySelectorAll(".add-to-currently-reading-link").forEach((el) => {
-    el.addEventListener("click", () => {
-      if (el.dataset.fromLinks === "true") {
-        removeUserLinkByUrl(el.dataset.url);
-      }
-      addToCurrentlyReading(el.dataset.url, el.dataset.title, el.dataset.category);
-    });
+  resultDiv.querySelector(".add-to-currently-reading-link")?.addEventListener("click", (e) => {
+    const d = e.currentTarget.dataset;
+    removeUserLinkByUrl(d.url);
+    addToCurrentlyReading(d.url, d.title, d.category);
   });
-  resultDiv.querySelectorAll(".add-to-link-posts-link").forEach((el) => {
-    el.addEventListener("click", () => {
-      if (el.dataset.fromLinks === "true") {
-        removeUserLinkByUrl(el.dataset.url);
-      }
-      addToLinkPosts(el.dataset.url, el.dataset.title, el.dataset.category);
-    });
+  resultDiv.querySelector(".add-to-link-posts-link")?.addEventListener("click", (e) => {
+    const d = e.currentTarget.dataset;
+    removeUserLinkByUrl(d.url);
+    addToLinkPosts(d.url, d.title, d.category);
   });
-  resultDiv.querySelectorAll(".remove-link").forEach((el) => {
-    el.addEventListener("click", () => {
-      removeLinkCompletely(el.dataset.url);
-      resultDiv.innerHTML = "Link removed.";
-    });
+  resultDiv.querySelector(".remove-link")?.addEventListener("click", (e) => {
+    removeLinkCompletely(e.currentTarget.dataset.url);
+    resultDiv.innerHTML = "Link removed.";
   });
 }
 
@@ -1906,133 +1798,126 @@ async function handleLogout() {
   renderLinkPosts();
 }
 
-function getListNameForCategoryValue(val) {
-  if (val && val.startsWith("linklist:")) {
-    const id = val.slice(9);
-    const list = getLinkLists().find((l) => l.id === id);
-    return list ? list.name : val;
-  }
-  return CATEGORY_LABELS[val] || val;
-}
+// --- Article selector UI ---
 
-function updateCategoryLabel() {
-  const hiddenInput = document.getElementById("categorySelect");
-  const labelEl = document.querySelector(".category-trigger-label");
-  if (!hiddenInput || !labelEl) return;
-  const selected = getSelectedCategories();
-  if (selected.length === 0) {
-    labelEl.textContent = "Select sources...";
-  } else if (selected.length === 1) {
-    labelEl.textContent = getListNameForCategoryValue(selected[0]);
-  } else {
-    labelEl.textContent = `${selected.length} sources`;
-  }
-}
+/** Wire up a multi-select list dropdown bound to currentFilter[key] ("include" or "exclude"). */
+function initListDropdown(rootId, key) {
+  const root = document.getElementById(rootId);
+  const trigger = root?.querySelector(".category-trigger");
+  const panel = root?.querySelector(".category-panel");
+  if (!root || !trigger || !panel) return;
 
-function renderCategoryPanelLinkLists() {
-  const container = document.getElementById("categoryPanelLinkLists");
-  const labelEl = document.getElementById("linkListsGroupLabel");
-  if (!container || !labelEl) return;
-  const lists = getLinkLists();
-  if (!lists.length) {
-    labelEl.style.display = "none";
-    container.innerHTML = "";
-    return;
-  }
-  labelEl.style.display = "block";
-  container.innerHTML = lists
-    .map(
-      (l) =>
-        `<label class="category-option" data-value="linklist:${escapeHtml(l.id)}" role="option"><input type="checkbox"> ${escapeHtml(l.name)} ${linkListCountHtml(l.urls.length)}</label>`
-    )
-    .join("");
-}
-
-function syncCategoryPanelFromValue() {
-  const hiddenInput = document.getElementById("categorySelect");
-  const panel = document.getElementById("categoryPanel");
-  if (!hiddenInput || !panel) return;
-  const selected = getSelectedCategories();
-  panel.querySelectorAll(".category-option").forEach((el) => {
-    const checkbox = el.querySelector('input[type="checkbox"]');
-    const val = el.dataset.value;
-    if (checkbox && val) {
-      checkbox.checked = selected.includes(val);
-      el.classList.toggle("selected", selected.includes(val));
-    }
-  });
-}
-
-// Custom category dropdown (multi-select)
-function initCategoryDropdown() {
-  const trigger = document.getElementById("categoryTrigger");
-  const panel = document.getElementById("categoryPanel");
-  const hiddenInput = document.getElementById("categorySelect");
-  const labelEl = trigger?.querySelector(".category-trigger-label");
-  const doneBtn = document.getElementById("categoryPanelDone");
-  if (!trigger || !panel || !hiddenInput || !labelEl) return;
-
-  function close() {
+  const close = () => {
     panel.hidden = true;
     trigger.setAttribute("aria-expanded", "false");
-  }
-
-  function open() {
-    panel.hidden = false;
-    trigger.setAttribute("aria-expanded", "true");
-  }
-
-  function persistSelection() {
-    const selected = [];
-    panel.querySelectorAll(".category-option").forEach((el) => {
-      const checkbox = el.querySelector('input[type="checkbox"]');
-      const val = el.dataset.value;
-      if (checkbox?.checked && val) selected.push(val);
-    });
-    hiddenInput.value = JSON.stringify(selected.length ? selected : ["vital_technology"]);
-    updateCategoryLabel();
-  }
-
+  };
   trigger.addEventListener("click", (e) => {
     e.stopPropagation();
-    if (panel.hidden) {
-      renderCategoryPanelLinkLists();
-      syncCategoryPanelFromValue();
-      open();
+    const wasHidden = panel.hidden;
+    document.querySelectorAll(".category-panel").forEach((p) => (p.hidden = true));
+    if (wasHidden) {
+      refreshSelector();
+      panel.hidden = false;
+      trigger.setAttribute("aria-expanded", "true");
     } else {
-      persistSelection();
       close();
     }
   });
-
   panel.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (e.target.closest(".category-panel-done")) {
+      close();
+      return;
+    }
     const opt = e.target.closest(".category-option");
     if (!opt) return;
-    e.stopPropagation();
-    const checkbox = opt.querySelector('input[type="checkbox"]');
-    if (checkbox) {
-      checkbox.checked = !checkbox.checked;
-      opt.classList.toggle("selected", checkbox.checked);
-    }
-  });
-
-  if (doneBtn) {
-    doneBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      persistSelection();
-      close();
+    e.preventDefault(); // handle the checkbox toggle ourselves
+    const id = opt.dataset.value;
+    const ids = new Set(currentFilter[key]);
+    if (ids.has(id)) ids.delete(id);
+    else ids.add(id);
+    // A list can't be both included and excluded.
+    const other = key === "include" ? "exclude" : "include";
+    setCurrentFilter({
+      ...currentFilter,
+      [key]: [...ids],
+      [other]: currentFilter[other].filter((x) => !ids.has(x))
     });
-  }
-
-  document.addEventListener("click", () => {
-    if (!panel.hidden) {
-      persistSelection();
-      close();
-    }
   });
-  panel.addEventListener("click", (e) => e.stopPropagation());
+  document.addEventListener("click", close);
+}
 
-  updateCategoryLabel();
+function renderListDropdown(rootId, key, emptyLabel) {
+  const root = document.getElementById(rootId);
+  if (!root) return;
+  const lists = getLinkLists();
+  const selected = new Set(currentFilter[key]);
+  const optionsEl = root.querySelector(".category-options");
+  if (optionsEl) {
+    optionsEl.innerHTML = lists.length
+      ? lists
+          .map(
+            (l) =>
+              `<label class="category-option${selected.has(l.id) ? " selected" : ""}" data-value="${escapeHtml(l.id)}" role="option"><input type="checkbox"${selected.has(l.id) ? " checked" : ""}> ${escapeHtml(l.name)} ${linkListCountHtml(l.urls.length)}</label>`
+          )
+          .join("")
+      : '<div class="category-group-label">No lists yet. Create one in Links.</div>';
+  }
+  const names = currentFilter[key].map(getListName).filter(Boolean);
+  const label = root.querySelector(".category-trigger-label");
+  if (label) label.textContent = names.length ? names.join(", ") : emptyLabel;
+}
+
+/** Re-render the selector controls and match counts from currentFilter. */
+function refreshSelector() {
+  renderListDropdown("includeDropdown", "include", "All links");
+  renderListDropdown("excludeDropdown", "exclude", "Nothing");
+
+  const f = currentFilter;
+  const matchSelect = document.getElementById("includeMatchSelect");
+  if (matchSelect) {
+    matchSelect.value = f.match;
+    matchSelect.hidden = f.include.filter(getListName).length < 2;
+  }
+  const ageMode = document.getElementById("ageModeSelect");
+  const ageAmount = document.getElementById("ageAmountInput");
+  const ageUnit = document.getElementById("ageUnitSelect");
+  const ageSuffix = document.getElementById("ageSuffix");
+  if (ageMode) ageMode.value = f.age.mode;
+  if (ageAmount && document.activeElement !== ageAmount) ageAmount.value = f.age.amount;
+  if (ageUnit) ageUnit.value = f.age.unit;
+  const showAge = f.age.mode !== "any";
+  [ageAmount, ageUnit].forEach((el) => el && (el.hidden = !showAge));
+  if (ageSuffix) ageSuffix.hidden = f.age.mode !== "older";
+
+  const countEl = document.getElementById("matchCount");
+  if (countEl) {
+    const n = getMatchingLinks(f).length;
+    countEl.textContent = `${n} link${n === 1 ? "" : "s"} match`;
+  }
+  renderPresets();
+}
+
+function initSelector() {
+  initListDropdown("includeDropdown", "include");
+  initListDropdown("excludeDropdown", "exclude");
+  document.getElementById("includeMatchSelect")?.addEventListener("change", (e) => {
+    setCurrentFilter({ ...currentFilter, match: e.target.value });
+  });
+  document.getElementById("ageModeSelect")?.addEventListener("change", (e) => {
+    setCurrentFilter({ ...currentFilter, age: { ...currentFilter.age, mode: e.target.value } });
+  });
+  document.getElementById("ageAmountInput")?.addEventListener("input", (e) => {
+    const amount = Math.floor(Number(e.target.value));
+    if (amount > 0) setCurrentFilter({ ...currentFilter, age: { ...currentFilter.age, amount } });
+  });
+  document.getElementById("ageAmountInput")?.addEventListener("blur", () => refreshSelector());
+  document.getElementById("ageUnitSelect")?.addEventListener("change", (e) => {
+    setCurrentFilter({ ...currentFilter, age: { ...currentFilter.age, unit: e.target.value } });
+  });
+  document.getElementById("goBtn")?.addEventListener("click", () => fetchArticle());
+  document.getElementById("resetFiltersBtn")?.addEventListener("click", () => setCurrentFilter(defaultFilter()));
+  refreshSelector();
 }
 
 // Close "Add to list" dropdown when clicking outside
@@ -2042,8 +1927,7 @@ document.addEventListener("click", () => {
 
 // Wire up when DOM ready
 document.addEventListener("DOMContentLoaded", () => {
-  window.fetchArticle = fetchArticle;
-  initCategoryDropdown();
+  initSelector();
   initAuth();
   function tryAddLink() {
     const urlInput = document.getElementById("newLinkInput");
@@ -2066,7 +1950,7 @@ document.addEventListener("DOMContentLoaded", () => {
     addLinkList(name);
     if (input) input.value = "";
     renderUserLinks();
-    renderCategoryPanelLinkLists();
+    refreshSelector();
   });
   document.getElementById("addLinkBtn")?.addEventListener("click", () => {
     if (!tryAddLink()) alert("Please enter at least one valid URL.");
